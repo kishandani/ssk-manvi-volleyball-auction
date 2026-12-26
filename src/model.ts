@@ -103,6 +103,8 @@ export interface WireMessage {
 
 const BASE_PRICE = 2_000_000;
 const STARTING_BUDGET = 100_000_000;
+const LEGACY_START_AT = '2026-12-26T17:00:00+05:30';
+const AUCTION_START_AT = '2026-12-26T20:00:00+05:30';
 
 export function makeRoomCode(): string {
   return Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, '7');
@@ -128,7 +130,7 @@ export function createInitialState(roomCode = makeRoomCode()): StoredState {
       bidStepBelowCr: 1_000_000,
       bidStepBelow3Cr: 2_500_000,
       bidStepFrom3Cr: 5_000_000,
-      startAt: '2026-12-26T17:00:00+05:30',
+      startAt: AUCTION_START_AT,
     },
     registrationOpen: true,
     auctionStarted: false,
@@ -208,7 +210,12 @@ export function saveStoredState(state: StoredState): void {
   localStorage.setItem('ssk-auction-active-room', state.roomCode);
 }
 
-export function removeDemoPlayers(state: StoredState): { state: StoredState; removedCount: number; resetTeamCount: number } {
+export function migrateLegacyRoom(state: StoredState): {
+  state: StoredState;
+  removedCount: number;
+  resetTeamCount: number;
+  updatedStartTime: boolean;
+} {
   const demoPlayers = state.players.filter((player) => player.id.startsWith('sample-'));
   const demoIds = new Set(demoPlayers.map((player) => player.id));
   const legacyTeamNames: Record<string, string> = {
@@ -217,8 +224,9 @@ export function removeDemoPlayers(state: StoredState): { state: StoredState; rem
     'team-violet': 'Kavital Kings',
   };
   const resetTeamCount = state.teams.filter((team) => team.name === legacyTeamNames[team.id]).length;
-  if (demoPlayers.length === 0 && resetTeamCount === 0) {
-    return { state, removedCount: 0, resetTeamCount: 0 };
+  const updatedStartTime = state.rules.startAt === LEGACY_START_AT;
+  if (demoPlayers.length === 0 && resetTeamCount === 0 && !updatedStartTime) {
+    return { state, removedCount: 0, resetTeamCount: 0, updatedStartTime: false };
   }
 
   const refunds = new Map<string, number>();
@@ -234,8 +242,10 @@ export function removeDemoPlayers(state: StoredState): { state: StoredState; rem
   return {
     removedCount: demoPlayers.length,
     resetTeamCount,
+    updatedStartTime,
     state: {
       ...state,
+      rules: updatedStartTime ? { ...state.rules, startAt: AUCTION_START_AT } : state.rules,
       teams: state.teams.map((team, index) => {
         const migrated = {
           ...team,
@@ -276,15 +286,15 @@ export function loadStoredState(): StoredState | null {
         !state.captainPinHashes || typeof state.captainPinHashes !== 'object') {
       return null;
     }
-    const cleaned = removeDemoPlayers(state);
-    if (cleaned.removedCount > 0 || cleaned.resetTeamCount > 0) {
-      saveStoredState(cleaned.state);
+    const migrated = migrateLegacyRoom(state);
+    if (migrated.removedCount > 0 || migrated.resetTeamCount > 0 || migrated.updatedStartTime) {
+      saveStoredState(migrated.state);
       localStorage.setItem(
         'ssk-auction-demo-cleanup',
-        `${cleaned.removedCount}:${cleaned.resetTeamCount}`,
+        `${migrated.removedCount}:${migrated.resetTeamCount}:${Number(migrated.updatedStartTime)}`,
       );
     }
-    return cleaned.state;
+    return migrated.state;
   } catch {
     return null;
   }

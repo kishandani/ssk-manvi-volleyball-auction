@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import {
   bidStep, createInitialState, formatCompact, formatPoints, getCurrentPlayer, getTeamRoster,
-  hashPin, joinLink, loadStoredState, maximumBid, publicState, registrationLink, removeDemoPlayers,
+  hashPin, joinLink, loadStoredState, maximumBid, migrateLegacyRoom, publicState, registrationLink,
   saveStoredState,
   type AuctionEvent, type AuctionState, type ChatMessage, type Player, type Position,
   type Role, type StoredState, type Team, type WireMessage,
@@ -167,10 +167,11 @@ function App() {
     const cleanup = localStorage.getItem('ssk-auction-demo-cleanup');
     if (!cleanup) return;
     localStorage.removeItem('ssk-auction-demo-cleanup');
-    const [removedCount = 0, resetTeamCount = 0] = cleanup.split(':').map(Number);
+    const [removedCount = 0, resetTeamCount = 0, updatedStartTime = 0] = cleanup.split(':').map(Number);
     const changes = [
       removedCount > 0 ? `removed ${removedCount} demo players` : '',
       resetTeamCount > 0 ? `reset ${resetTeamCount} old demo team names` : '',
+      updatedStartTime > 0 ? 'updated the scheduled start to 8:00 PM IST' : '',
     ].filter(Boolean);
     if (changes.length > 0) setNotice(`This saved room was cleaned up: ${changes.join(' and ')}. Your registrations were kept.`);
   }, []);
@@ -846,11 +847,12 @@ function App() {
           !Number.isFinite(imported.rules.startingBudget) || !Number.isFinite(imported.rules.basePrice)) {
         throw new Error('Backup file is missing required auction data.');
       }
-      const cleaned = removeDemoPlayers(imported);
-      publishHostState(cleaned.state);
+      const migrated = migrateLegacyRoom(imported);
+      publishHostState(migrated.state);
       const changes = [
-        cleaned.removedCount > 0 ? `removed ${cleaned.removedCount} demo players` : '',
-        cleaned.resetTeamCount > 0 ? `reset ${cleaned.resetTeamCount} old demo team names` : '',
+        migrated.removedCount > 0 ? `removed ${migrated.removedCount} demo players` : '',
+        migrated.resetTeamCount > 0 ? `reset ${migrated.resetTeamCount} old demo team names` : '',
+        migrated.updatedStartTime ? 'updated the scheduled start to 8:00 PM IST' : '',
       ].filter(Boolean);
       setNotice(changes.length > 0
         ? `Backup restored; ${changes.join(' and ')}. Real registrations were kept.`
@@ -1152,7 +1154,7 @@ function App() {
             <div className="auction-page">
               {!auction.auctionStarted && (
                 <section className="lobby-card">
-                  <div className="lobby-top"><span className="section-label"><Sparkles size={15} /> AUCTION DAY</span><span className="date-pill">26 DEC · 5:00 PM IST</span></div>
+                  <div className="lobby-top"><span className="section-label"><Sparkles size={15} /> AUCTION DAY</span><span className="date-pill">26 DEC · 8:00 PM IST</span></div>
                   <h2>{auctionStartsIn > 0 ? 'The court is almost ready.' : 'The court is yours.'}</h2>
                   <p className="muted">{auctionStartsIn > 0 ? 'Bidding unlocks at the scheduled start time, and the host must press Start.' : 'The scheduled start time has arrived. Waiting for the host to start.'}</p>
                   <Countdown target={auction.rules.startAt} />
@@ -1261,7 +1263,7 @@ function App() {
               <div className="rules-grid"><label className="field">Team budget (points)<input type="number" min="1" value={hostState.rules.startingBudget} onChange={(e) => saveRule('startingBudget', e.target.value)} /></label><label className="field">Base price (points)<input type="number" min="1" value={hostState.rules.basePrice} onChange={(e) => saveRule('basePrice', e.target.value)} /></label><label className="field">Minimum squad<input type="number" min="1" max="10" value={hostState.rules.minSquad} onChange={(e) => saveRule('minSquad', e.target.value)} /></label><label className="field">Maximum squad<input type="number" min="1" max="10" value={hostState.rules.maxSquad} onChange={(e) => saveRule('maxSquad', e.target.value)} /></label><label className="field">Bid timer (seconds)<input type="number" min="15" max="120" value={hostState.rules.bidTimerSeconds} onChange={(e) => saveRule('bidTimerSeconds', e.target.value)} /></label><label className="field">Step below 1 Cr<input type="number" min="1" value={hostState.rules.bidStepBelowCr} onChange={(e) => saveRule('bidStepBelowCr', e.target.value)} /></label><label className="field">Step below 3 Cr<input type="number" min="1" value={hostState.rules.bidStepBelow3Cr} onChange={(e) => saveRule('bidStepBelow3Cr', e.target.value)} /></label><label className="field">Step from 3 Cr<input type="number" min="1" value={hostState.rules.bidStepFrom3Cr} onChange={(e) => saveRule('bidStepFrom3Cr', e.target.value)} /></label><label className="field">Auction start (IST)<input type="datetime-local" value={hostState.rules.startAt.slice(0, 16)} onChange={(e) => { if (e.target.value) saveRule('startAt', `${e.target.value}:00+05:30`); }} /></label></div>
               <div className="rule-note"><CircleHelp size={15} /><span>Bid increments: +10 L below 1 Cr, +25 L from 1 Cr to below 3 Cr, +50 L from 3 Cr. Team budget must reserve base price for every remaining slot up to the minimum squad size. Captains are outside the squad count.</span></div>
             </section>
-            <section className="admin-card auction-admin-card"><div className="admin-card-heading"><div><div className="admin-card-icon"><Play size={19} /></div><div><h3>Live controls</h3><p>{hostState.auctionStarted ? 'Manage the current player and auction timer.' : 'Start unlocks at the scheduled 5:00 PM IST start.'}</p></div></div></div>
+            <section className="admin-card auction-admin-card"><div className="admin-card-heading"><div><div className="admin-card-icon"><Play size={19} /></div><div><h3>Live controls</h3><p>{hostState.auctionStarted ? 'Manage the current player and auction timer.' : 'Start unlocks at the scheduled 8:00 PM IST start.'}</p></div></div></div>
               <div className="button-row wrap">
                 {!hostState.auctionStarted ? <button className="button primary" disabled={Date.parse(hostState.rules.startAt) > Date.now() || !canStartAuction} onClick={() => {
                   if (!canStartAuction) {
