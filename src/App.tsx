@@ -11,7 +11,8 @@ import {
 } from 'lucide-react';
 import {
   bidStep, createInitialState, formatCompact, formatPoints, getCurrentPlayer, getTeamRoster,
-  hashPin, joinLink, loadStoredState, maximumBid, publicState, registrationLink, saveStoredState,
+  hashPin, joinLink, loadStoredState, maximumBid, publicState, registrationLink, removeDemoPlayers,
+  saveStoredState,
   type AuctionEvent, type AuctionState, type ChatMessage, type Player, type Position,
   type Role, type StoredState, type Team, type WireMessage,
 } from './model';
@@ -162,6 +163,13 @@ function App() {
   );
 
   useEffect(() => { hostRef.current = hostState; }, [hostState]);
+  useEffect(() => {
+    const removedCount = Number(localStorage.getItem('ssk-auction-removed-demo-count') || 0);
+    if (removedCount > 0) {
+      localStorage.removeItem('ssk-auction-removed-demo-count');
+      setNotice(`Removed ${removedCount} demo players from this saved room. Your registrations were kept.`);
+    }
+  }, []);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(timer);
@@ -834,8 +842,11 @@ function App() {
           !Number.isFinite(imported.rules.startingBudget) || !Number.isFinite(imported.rules.basePrice)) {
         throw new Error('Backup file is missing required auction data.');
       }
-      publishHostState(imported);
-      setNotice(`Backup for room ${imported.roomCode} restored on this device.`);
+      const cleaned = removeDemoPlayers(imported);
+      publishHostState(cleaned.state);
+      setNotice(cleaned.removedCount
+        ? `Backup restored. Removed ${cleaned.removedCount} demo players; real registrations were kept.`
+        : `Backup for room ${imported.roomCode} restored on this device.`);
     } catch (error) {
       setNotice(error instanceof Error ? `Import failed: ${error.message}` : 'Import failed: invalid JSON backup.');
     }
@@ -1259,8 +1270,7 @@ function App() {
               </div>
             </section>
             <section className="admin-card"><div className="admin-card-heading"><div><div className="admin-card-icon"><Download size={19} /></div><div><h3>Backup & reset</h3><p>Export a local backup, restore one, or download results.</p></div></div></div>
-              <div className="button-row wrap"><button className="button secondary" onClick={exportBackup}><Download size={15} /> Export JSON backup</button><label className="button secondary file-button"><FileUp size={15} /> Import JSON backup<input type="file" accept="application/json,.json" onChange={(e) => { void importBackup(e.target.files?.[0]); e.currentTarget.value = ''; }} /></label><button className="button secondary" onClick={exportResults}><Download size={15} /> Export results CSV</button><button className="button secondary" disabled={hostState.auctionStarted} title="Removes the 20 sample players and resets sample team names, captain assignments and PINs." onClick={() => { const count = hostState.players.filter((player) => player.id.startsWith('sample-')).length; updateHost((state) => ({ ...state, players: state.players.filter((player) => !player.id.startsWith('sample-')), teams: state.teams.map((team, index) => ({ ...team, name: `Team ${index + 1}`, budget: state.rules.startingBudget, captainName: '', captainPlayerId: undefined })), captainPinHashes: {} })); setNotice(`${count} sample players removed; sample teams reset. Registration entries were kept.`); }}><Minus size={15} /> Remove sample data</button><button className="button danger" onClick={clearAllData}><X size={15} /> Clear all data</button></div>
-              <details className="sample-details"><summary>About sample data</summary><p>Three example teams and 20 fictional sample player profiles are included when a room is first hosted. Before the auction starts, “Remove sample data” clears those players, resets team names and removes captain assignments and PINs while preserving registrations.</p></details>
+              <div className="button-row wrap"><button className="button secondary" onClick={exportBackup}><Download size={15} /> Export JSON backup</button><label className="button secondary file-button"><FileUp size={15} /> Import JSON backup<input type="file" accept="application/json,.json" onChange={(e) => { void importBackup(e.target.files?.[0]); e.currentTarget.value = ''; }} /></label><button className="button secondary" onClick={exportResults}><Download size={15} /> Export results CSV</button><button className="button danger" onClick={clearAllData}><X size={15} /> Clear all data</button></div>
             </section>
           </div>}
 

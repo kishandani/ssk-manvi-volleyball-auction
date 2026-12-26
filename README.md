@@ -9,7 +9,7 @@ A mobile-first React/PWA auction room. The host phone owns the temporary auction
 - Host-validated captain bids, budget and squad limits, reserve-base-price checks, bid increment tiers, timer extension, pause, sale confirmation, unsold second round and sale undo.
 - An Admin screen with separate published-site live-join and registration QR codes, each with its room-specific link and Copy/Share actions; pending host review, duplicate-mobile checks, and offline form save/retry/copy.
 - Viewer and captain access, live player/team/results views, persisted room chat, host message moderation and chat rate limiting.
-- JSON host backup/restore, CSV results export, one-tap sample team/roster reset, and a host-only clear-data action.
+- JSON host backup/restore, CSV results export, automatic cleanup of older demo rosters, and a host-only clear-data action.
 - Installable PWA, responsive portrait/landscape design, and GitHub Actions deployment to GitHub Pages.
 
 ## Run on a computer
@@ -57,13 +57,13 @@ Do not add a GitHub token, captain PIN, or other secret to source code or build 
 
 ## Auction operation
 
-1. On the host phone, select **Host a new auction**. This creates three sample teams and 20 fictional sample players; the room code remains the same when the host refreshes.
+1. On the host phone, select **Host a new auction**. This creates three empty teams and an empty player pool; the room code remains the same when the host refreshes.
 2. Open **Admin**. Review team names, assign exactly three captains, and set a different 4–12 digit PIN for each team. Give each PIN privately to its captain; it is never broadcast in room state. Admin shows separate published-site QRs, links, and Copy/Share actions for **Watch / Captain join** and **Player / Captain registration**.
 3. Share the registration QR/link. Applications are pending until the host approves, edits or rejects them. The host can select captain applicants for one of the three teams or convert an unselected captain applicant into a player.
 4. Registration and the player pool can be reviewed before the scheduled auction time. The **Start auction** button unlocks at 5:00 PM IST on 26 December 2026. It also requires three captain assignments and all three PINs.
 5. Press **Pick next player** in Admin. The host receives bids in order and accepts only the first valid bid it receives. At timer zero bidding locks until the host confirms a sale or marks the player unsold.
 6. After all round-one players are handled, press **Start second round** to return round-one unsold players to the pool.
-7. Export a JSON backup from Admin during the event. Export the CSV results when finished. Before the auction starts, **Remove sample data** clears the 20 demo players, resets the three sample team names and captain credentials, and preserves registrations.
+7. Export a JSON backup from Admin during the event. Export the CSV results when finished. Existing saved rooms and imported backups are automatically cleaned of the old demo roster; registrations and their details remain.
 
 ### Auction values
 
@@ -83,7 +83,7 @@ The room state, messages and registration list are stored in the host phone's br
 - [ ] Before the configured start time, confirm Start is disabled. At/after the start time, start the auction and pick a player.
 - [ ] Confirm the timer locks at zero, no bid is accepted after lock, and only the host can confirm Sold/Unsold.
 - [ ] Confirm a valid sale subtracts the winning bid, undo restores the budget and player, and round two restores unsold players.
-- [ ] Export and import a JSON backup; export the results CSV; use Remove sample data before the auction; use Clear all data only after confirming the warning.
+- [ ] Export and import a JSON backup; export the results CSV; use Clear all data only after confirming the warning.
 
 ### Captain phones (three devices)
 
@@ -111,7 +111,7 @@ The room state, messages and registration list are stored in the host phone's br
 ├── src/
 │   ├── App.tsx                   # Screens, WebRTC room, host controls and workflows
 │   ├── main.tsx                  # React entry point and hash router
-│   ├── model.ts                  # Auction types, sample data, validation helpers and storage
+│   ├── model.ts                  # Auction types, migration, validation helpers and storage
 │   ├── vite-env.d.ts             # Vite client types
 │   └── styles.css                # Dark, responsive sports UI
 ├── index.html

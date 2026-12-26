@@ -104,59 +104,21 @@ export interface WireMessage {
 const BASE_PRICE = 2_000_000;
 const STARTING_BUDGET = 100_000_000;
 
-const seedPlayers = [
-  ['Aarav Hegde', 'Attacker', 8, 'Manvi'],
-  ['Vihaan Shetty', 'Setter', 4, 'Heggunda'],
-  ['Aditya Rao', 'Blocker', 11, 'Kavital'],
-  ['Arjun Naik', 'Libero', 2, 'Manvi'],
-  ['Ishaan Bhat', 'All-rounder', 7, 'Sirwar'],
-  ['Reyansh Acharya', 'Attacker', 9, 'Kavital'],
-  ['Krishna Poojary', 'Setter', 5, 'Manvi'],
-  ['Samar Joshi', 'Blocker', 12, 'Heggunda'],
-  ['Rohan Kulkarni', 'Libero', 1, 'Sirwar'],
-  ['Dev Shetty', 'All-rounder', 6, 'Manvi'],
-  ['Kabir Rao', 'Attacker', 10, 'Kavital'],
-  ['Nirav Hegde', 'Setter', 3, 'Heggunda'],
-  ['Yash Naik', 'Blocker', 14, 'Manvi'],
-  ['Atharv Bhat', 'Libero', 13, 'Sirwar'],
-  ['Om Poojary', 'All-rounder', 15, 'Kavital'],
-  ['Siddharth Acharya', 'Attacker', 16, 'Manvi'],
-  ['Manav Joshi', 'Setter', 17, 'Heggunda'],
-  ['Ritvik Kulkarni', 'Blocker', 18, 'Sirwar'],
-  ['Kiaan Shetty', 'Libero', 19, 'Kavital'],
-  ['Parth Hegde', 'All-rounder', 20, 'Manvi'],
-] as const;
-
 export function makeRoomCode(): string {
   return Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, '7');
 }
 
-export function createInitialState(roomCode = makeRoomCode(), samples = true): StoredState {
+export function createInitialState(roomCode = makeRoomCode()): StoredState {
   const teams: Team[] = [
-    { id: 'team-amber', name: 'Manvi Strikers', color: '#f4b544', budget: STARTING_BUDGET, captainName: '' },
-    { id: 'team-cyan', name: 'Heggunda Hawks', color: '#49c8d7', budget: STARTING_BUDGET, captainName: '' },
-    { id: 'team-violet', name: 'Kavital Kings', color: '#ae83ff', budget: STARTING_BUDGET, captainName: '' },
+    { id: 'team-amber', name: 'Team 1', color: '#f4b544', budget: STARTING_BUDGET, captainName: '' },
+    { id: 'team-cyan', name: 'Team 2', color: '#49c8d7', budget: STARTING_BUDGET, captainName: '' },
+    { id: 'team-violet', name: 'Team 3', color: '#ae83ff', budget: STARTING_BUDGET, captainName: '' },
   ];
-  const players: Player[] = samples ? seedPlayers.map(([name, position, jerseyNumber, village], index) => ({
-    id: `sample-${index + 1}`,
-    name,
-    mobileNumber: '',
-    age: 18 + (index % 7),
-    village,
-    position,
-    jerseyNumber,
-    jerseySize: ['S', 'M', 'L', 'XL'][index % 4],
-    experience: `${1 + (index % 6)} years`,
-    consent: true,
-    applicationCaptain: false,
-    registrationStatus: 'approved',
-    status: 'ready',
-  })) : [];
   return {
     roomCode,
     createdAt: Date.now(),
     teams,
-    players,
+    players: [],
     rules: {
       startingBudget: STARTING_BUDGET,
       basePrice: BASE_PRICE,
@@ -246,6 +208,47 @@ export function saveStoredState(state: StoredState): void {
   localStorage.setItem('ssk-auction-active-room', state.roomCode);
 }
 
+export function removeDemoPlayers(state: StoredState): { state: StoredState; removedCount: number } {
+  const demoPlayers = state.players.filter((player) => player.id.startsWith('sample-'));
+  if (demoPlayers.length === 0) return { state, removedCount: 0 };
+
+  const demoIds = new Set(demoPlayers.map((player) => player.id));
+  const refunds = new Map<string, number>();
+  for (const player of demoPlayers) {
+    if (player.status === 'sold' && player.soldTeamId && player.soldPrice) {
+      refunds.set(player.soldTeamId, (refunds.get(player.soldTeamId) || 0) + player.soldPrice);
+    }
+  }
+  const currentWasDemo = state.currentPlayerId !== null && demoIds.has(state.currentPlayerId);
+  const captainTeamIds = new Set(
+    state.teams.filter((team) => team.captainPlayerId && demoIds.has(team.captainPlayerId)).map((team) => team.id),
+  );
+
+  return {
+    removedCount: demoPlayers.length,
+    state: {
+      ...state,
+      teams: state.teams.map((team) => captainTeamIds.has(team.id)
+        ? { ...team, captainName: '', captainPlayerId: undefined, budget: team.budget + (refunds.get(team.id) || 0) }
+        : { ...team, budget: team.budget + (refunds.get(team.id) || 0) }),
+      captainPinHashes: Object.fromEntries(
+        Object.entries(state.captainPinHashes).filter(([teamId]) => !captainTeamIds.has(teamId)),
+      ),
+      players: state.players.filter((player) => !demoIds.has(player.id)),
+      history: state.history.filter((event) => !event.playerId || !demoIds.has(event.playerId)),
+      ...(currentWasDemo ? {
+        currentPlayerId: null,
+        currentBid: state.rules.basePrice,
+        leadingTeamId: null,
+        deadlineAt: null,
+        auctionLocked: false,
+        auctionPaused: false,
+        pausedSeconds: null,
+      } : {}),
+    },
+  };
+}
+
 export function loadStoredState(): StoredState | null {
   const roomCode = localStorage.getItem('ssk-auction-active-room');
   if (!roomCode) return null;
@@ -253,11 +256,17 @@ export function loadStoredState(): StoredState | null {
     const raw = localStorage.getItem(`ssk-auction-${roomCode}`);
     if (!raw) return null;
     const state = JSON.parse(raw) as StoredState;
-    return state.roomCode === roomCode && Array.isArray(state.players) && Array.isArray(state.teams) &&
-      state.teams.length === 3 && state.rules && typeof state.rules.startAt === 'string' &&
-      state.captainPinHashes && typeof state.captainPinHashes === 'object'
-      ? state
-      : null;
+    if (state.roomCode !== roomCode || !Array.isArray(state.players) || !Array.isArray(state.teams) ||
+        state.teams.length !== 3 || !state.rules || typeof state.rules.startAt !== 'string' ||
+        !state.captainPinHashes || typeof state.captainPinHashes !== 'object') {
+      return null;
+    }
+    const cleaned = removeDemoPlayers(state);
+    if (cleaned.removedCount > 0) {
+      saveStoredState(cleaned.state);
+      localStorage.setItem('ssk-auction-removed-demo-count', String(cleaned.removedCount));
+    }
+    return cleaned.state;
   } catch {
     return null;
   }
