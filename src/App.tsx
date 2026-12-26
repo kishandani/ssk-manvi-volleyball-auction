@@ -164,11 +164,15 @@ function App() {
 
   useEffect(() => { hostRef.current = hostState; }, [hostState]);
   useEffect(() => {
-    const removedCount = Number(localStorage.getItem('ssk-auction-removed-demo-count') || 0);
-    if (removedCount > 0) {
-      localStorage.removeItem('ssk-auction-removed-demo-count');
-      setNotice(`Removed ${removedCount} demo players from this saved room. Your registrations were kept.`);
-    }
+    const cleanup = localStorage.getItem('ssk-auction-demo-cleanup');
+    if (!cleanup) return;
+    localStorage.removeItem('ssk-auction-demo-cleanup');
+    const [removedCount = 0, resetTeamCount = 0] = cleanup.split(':').map(Number);
+    const changes = [
+      removedCount > 0 ? `removed ${removedCount} demo players` : '',
+      resetTeamCount > 0 ? `reset ${resetTeamCount} old demo team names` : '',
+    ].filter(Boolean);
+    if (changes.length > 0) setNotice(`This saved room was cleaned up: ${changes.join(' and ')}. Your registrations were kept.`);
   }, []);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 500);
@@ -844,8 +848,12 @@ function App() {
       }
       const cleaned = removeDemoPlayers(imported);
       publishHostState(cleaned.state);
-      setNotice(cleaned.removedCount
-        ? `Backup restored. Removed ${cleaned.removedCount} demo players; real registrations were kept.`
+      const changes = [
+        cleaned.removedCount > 0 ? `removed ${cleaned.removedCount} demo players` : '',
+        cleaned.resetTeamCount > 0 ? `reset ${cleaned.resetTeamCount} old demo team names` : '',
+      ].filter(Boolean);
+      setNotice(changes.length > 0
+        ? `Backup restored; ${changes.join(' and ')}. Real registrations were kept.`
         : `Backup for room ${imported.roomCode} restored on this device.`);
     } catch (error) {
       setNotice(error instanceof Error ? `Import failed: ${error.message}` : 'Import failed: invalid JSON backup.');

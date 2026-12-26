@@ -208,11 +208,19 @@ export function saveStoredState(state: StoredState): void {
   localStorage.setItem('ssk-auction-active-room', state.roomCode);
 }
 
-export function removeDemoPlayers(state: StoredState): { state: StoredState; removedCount: number } {
+export function removeDemoPlayers(state: StoredState): { state: StoredState; removedCount: number; resetTeamCount: number } {
   const demoPlayers = state.players.filter((player) => player.id.startsWith('sample-'));
-  if (demoPlayers.length === 0) return { state, removedCount: 0 };
-
   const demoIds = new Set(demoPlayers.map((player) => player.id));
+  const legacyTeamNames: Record<string, string> = {
+    'team-amber': 'Manvi Strikers',
+    'team-cyan': 'Heggunda Hawks',
+    'team-violet': 'Kavital Kings',
+  };
+  const resetTeamCount = state.teams.filter((team) => team.name === legacyTeamNames[team.id]).length;
+  if (demoPlayers.length === 0 && resetTeamCount === 0) {
+    return { state, removedCount: 0, resetTeamCount: 0 };
+  }
+
   const refunds = new Map<string, number>();
   for (const player of demoPlayers) {
     if (player.status === 'sold' && player.soldTeamId && player.soldPrice) {
@@ -223,14 +231,9 @@ export function removeDemoPlayers(state: StoredState): { state: StoredState; rem
   const captainTeamIds = new Set(
     state.teams.filter((team) => team.captainPlayerId && demoIds.has(team.captainPlayerId)).map((team) => team.id),
   );
-  const legacyTeamNames: Record<string, string> = {
-    'team-amber': 'Manvi Strikers',
-    'team-cyan': 'Heggunda Hawks',
-    'team-violet': 'Kavital Kings',
-  };
-
   return {
     removedCount: demoPlayers.length,
+    resetTeamCount,
     state: {
       ...state,
       teams: state.teams.map((team, index) => {
@@ -274,9 +277,12 @@ export function loadStoredState(): StoredState | null {
       return null;
     }
     const cleaned = removeDemoPlayers(state);
-    if (cleaned.removedCount > 0) {
+    if (cleaned.removedCount > 0 || cleaned.resetTeamCount > 0) {
       saveStoredState(cleaned.state);
-      localStorage.setItem('ssk-auction-removed-demo-count', String(cleaned.removedCount));
+      localStorage.setItem(
+        'ssk-auction-demo-cleanup',
+        `${cleaned.removedCount}:${cleaned.resetTeamCount}`,
+      );
     }
     return cleaned.state;
   } catch {
