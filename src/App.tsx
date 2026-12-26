@@ -22,7 +22,9 @@ const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
 const EMOJIS = ['🏐', '🔥', '👏', '💪', '🎉'];
 const STORAGE_DRAFT = 'ssk-auction-registration-draft';
 const STORAGE_PENDING = 'ssk-auction-pending-registration';
+const STORAGE_PENDING_ROOM = 'ssk-auction-pending-registration-room';
 const MAX_PHOTO_BYTES = 30 * 1024;
+const IST_OFFSET_MINUTES = 330;
 
 interface ConnectionSession {
   name: string;
@@ -61,6 +63,32 @@ function makeId(prefix = 'item'): string {
 
 function normalizedMobile(mobile: string): string {
   return mobile.replace(/\D/g, '').slice(-10);
+}
+
+function toIstDateTimeInput(value: string): string {
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return '';
+  return new Date(timestamp + IST_OFFSET_MINUTES * 60_000).toISOString().slice(0, 16);
+}
+
+function fromIstDateTimeInput(value: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
+  const timestamp = Date.parse(`${value}:00+05:30`);
+  if (!Number.isFinite(timestamp)) return null;
+  const canonical = new Date(timestamp).toISOString();
+  return toIstDateTimeInput(canonical) === value ? canonical : null;
+}
+
+function formatAuctionStart(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return 'Start time not set';
+  const day = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short',
+  }).format(date);
+  const time = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true,
+  }).format(date);
+  return `${day} · ${time} IST`;
 }
 
 function remainingSeconds(state: AuctionState, now: number): number | null {
@@ -130,6 +158,7 @@ function App() {
   });
   const [registrationMessage, setRegistrationMessage] = useState('');
   const [registrationBusy, setRegistrationBusy] = useState(false);
+  const registrationBusyRef = useRef(false);
   const [captainPins, setCaptainPins] = useState<Record<string, string>>({});
   const [editingPlayer, setEditingPlayer] = useState<string | null>(null);
   const [editFields, setEditFields] = useState<Partial<Player>>({});
@@ -162,7 +191,16 @@ function App() {
     remainingSeconds(auction, now) !== 0,
   );
 
+  registrationBusyRef.current = registrationBusy;
   useEffect(() => { hostRef.current = hostState; }, [hostState]);
+  useEffect(() => {
+    if (!isRegistration) return;
+    try {
+      localStorage.setItem(STORAGE_DRAFT, JSON.stringify(registration));
+    } catch {
+      setRegistrationMessage('This phone could not save your draft. Keep this page open and copy your details before leaving.');
+    }
+  }, [isRegistration, registration]);
   useEffect(() => {
     const cleanup = localStorage.getItem('ssk-auction-demo-cleanup');
     if (!cleanup) return;
@@ -265,7 +303,7 @@ function App() {
           }
           const result = saveRegistration(form);
           connection.send(result.ok
-            ? { type: 'REGISTERED', message: 'Registered. The host has received your application.' }
+            ? { type: 'REGISTERED', message: result.message }
             : { type: 'REGISTER_FAIL', message: result.message });
           return;
         }
@@ -325,9 +363,13 @@ function App() {
   const saveRegistration = useCallback((form: Player): { ok: boolean; message: string } => {
     const current = hostRef.current;
     if (!current) return { ok: false, message: 'The host is not online. Save these details and retry.' };
-    if (!current.registrationOpen) return { ok: false, message: 'Registration is currently closed.' };
     const mobile = normalizedMobile(form.mobileNumber);
     if (mobile.length !== 10) return { ok: false, message: 'Enter a valid 10-digit mobile number.' };
+    const existing = current.players.find((player) => player.id === form.id);
+    if (existing && normalizedMobile(existing.mobileNumber) === mobile) {
+      return { ok: true, message: 'Registered. The host has received your application.' };
+    }
+    if (!current.registrationOpen) return { ok: false, message: 'Registration is currently closed.' };
     if (!form.consent || !form.name?.trim() || !form.village?.trim() ||
         !Number.isInteger(form.age) || form.age < 13 || form.age > 60 ||
         !POSITIONS.includes(form.position) || !Number.isInteger(form.jerseyNumber) ||
@@ -350,7 +392,7 @@ function App() {
     }
     const saved: Player = {
       ...form,
-      id: makeId('player'),
+      id: /^applicant-[a-z0-9-]+$/i.test(form.id) ? form.id : makeId('player'),
       mobileNumber: mobile,
       registrationStatus: 'pending',
       status: 'ready',
@@ -876,6 +918,71 @@ function App() {
     setNotice('All auction data was cleared from this phone.');
   };
 
+  const sendPendingRegistration = (form: Player, room: string) => {
+    if (!navigator.onLine) {
+      setRegistrationBusy(false);
+      setRegistrationMessage('Saved on this phone. It is not registered yet; the app will retry when you are online.');
+      return;
+    }
+    setRegistrationBusy(true);
+    setRegistrationMessage('Sending your application to the host…');
+    clientPeerRef.current?.destroy();
+    let peer: Peer;
+    try {
+      peer = new Peer({ debug: 0 });
+    } catch {
+      setRegistrationBusy(false);
+      setRegistrationMessage('Saved on this phone, not registered yet. This browser could not connect; retry or copy your details.');
+      return;
+    }
+    clientPeerRef.current = peer;
+    let finished = false;
+    let submitted = false;
+    const timeout = window.setTimeout(() => markOffline(), 15_000);
+    const finish = (message: string, accepted: boolean) => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timeout);
+      localStorage.removeItem(STORAGE_PENDING);
+      localStorage.removeItem(STORAGE_PENDING_ROOM);
+      if (accepted) localStorage.removeItem(STORAGE_DRAFT);
+      setRegistrationMessage(message);
+      setRegistrationBusy(false);
+      if (clientPeerRef.current === peer) clientPeerRef.current = null;
+      peer.destroy();
+    };
+    const markOffline = () => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timeout);
+      setRegistrationBusy(false);
+      setRegistrationMessage('Saved on this phone, not registered yet. The app will retry while open; you can also Retry or Copy details.');
+      if (clientPeerRef.current === peer) clientPeerRef.current = null;
+      peer.destroy();
+    };
+    peer.on('open', () => {
+      const connection = peer.connect(peerId(room), { reliable: true });
+      connection.on('open', () => connection.send({ type: 'JOIN', name: form.name, role: 'Viewer' }));
+      connection.on('data', (raw) => {
+        if (!raw || typeof raw !== 'object') return;
+        const message = raw as WireMessage;
+        if (message.type === 'AUTH_OK' && !submitted) {
+          submitted = true;
+          connection.send({ type: 'REGISTER_SUBMIT', player: form });
+        } else if (message.type === 'REGISTERED') {
+          finish(String(message.message), true);
+        } else if (message.type === 'REGISTER_FAIL' || message.type === 'AUTH_FAIL') {
+          finish(String(message.message || 'The host could not accept this registration.'), false);
+        }
+      });
+      connection.on('error', markOffline);
+      connection.on('close', () => {
+        if (!finished) markOffline();
+      });
+    });
+    peer.on('error', markOffline);
+  };
+
   const submitRegistration = (event: FormEvent) => {
     event.preventDefault();
     setRegistrationMessage('');
@@ -909,48 +1016,14 @@ function App() {
       registrationStatus: 'pending',
       status: 'ready',
     };
-    localStorage.setItem(STORAGE_DRAFT, JSON.stringify(registration));
-    localStorage.setItem(STORAGE_PENDING, JSON.stringify(form));
-    setRegistrationBusy(true);
-    setRegistrationMessage('Sending your application to the host…');
-    const send = (connection: DataConnection) => {
-      connection.on('data', (raw) => {
-        if (!raw || typeof raw !== 'object') return;
-        const message = raw as WireMessage;
-        if (message.type === 'AUTH_OK') connection.send({ type: 'REGISTER_SUBMIT', player: form });
-        else if (message.type === 'REGISTERED' || message.type === 'REGISTER_FAIL') {
-          setRegistrationMessage(String(message.message));
-          setRegistrationBusy(false);
-          if (message.type === 'REGISTERED') localStorage.removeItem(STORAGE_PENDING);
-          clientPeerRef.current?.destroy();
-          clientPeerRef.current = null;
-        }
-      });
-      connection.on('error', () => {
-        setRegistrationBusy(false);
-        setRegistrationMessage('Host is offline. Your form is saved on this phone. Retry or copy your details below.');
-      });
-      connection.on('close', () => {
-        if (localStorage.getItem(STORAGE_PENDING)) {
-          setRegistrationBusy(false);
-          setRegistrationMessage('Host is offline. Your form is saved on this phone. Retry or copy your details below.');
-        }
-      });
-    };
-    const peer = new Peer({ debug: 0 });
-    clientPeerRef.current?.destroy();
-    clientPeerRef.current = peer;
-    peer.on('open', () => {
-      const connection = peer.connect(peerId(registrationRoom), { reliable: true });
-      connection.on('open', () => {
-        connection.send({ type: 'JOIN', name: form.name, role: 'Viewer' });
-        send(connection);
-      });
-    });
-    peer.on('error', () => {
-      setRegistrationBusy(false);
-      setRegistrationMessage('Host is offline or the room code is invalid. Your form is saved. Retry or copy details below.');
-    });
+    try {
+      localStorage.setItem(STORAGE_PENDING, JSON.stringify(form));
+      localStorage.setItem(STORAGE_PENDING_ROOM, registrationRoom);
+    } catch {
+      setRegistrationMessage('This phone could not save the application for offline retry. Keep this page open and copy your details if the host is unavailable.');
+      return;
+    }
+    sendPendingRegistration(form, registrationRoom);
   };
 
   const retryRegistration = () => {
@@ -962,6 +1035,16 @@ function App() {
       return;
     }
     if (!saved) return;
+    const savedRoom = localStorage.getItem(STORAGE_PENDING_ROOM) || registrationRoom;
+    if (!savedRoom) {
+      setRegistrationMessage('Open the original registration link with its room code to retry this application.');
+      return;
+    }
+    if (savedRoom !== registrationRoom) {
+      setRegistrationMessage(`This saved application belongs to room ${savedRoom}. Open its registration link to retry.`);
+      return;
+    }
+    localStorage.setItem(STORAGE_PENDING_ROOM, savedRoom);
     setRegistration({
       name: saved.name,
       mobileNumber: saved.mobileNumber,
@@ -976,13 +1059,32 @@ function App() {
       applicationCaptain: saved.applicationCaptain,
       preferredTeamName: saved.preferredTeamName || '',
     });
-    window.setTimeout(() => document.getElementById('registration-submit')?.click(), 0);
+    sendPendingRegistration(saved, savedRoom);
   };
 
   const copyOfflineDetails = () => {
     const pending = localStorage.getItem(STORAGE_PENDING);
     if (pending) void copyText(pending, 'Registration details copied. Share them with the admin to import.');
   };
+
+  useEffect(() => {
+    if (!isRegistration || !registrationRoom) return;
+    const retryIfReady = () => {
+      const savedRoom = localStorage.getItem(STORAGE_PENDING_ROOM) || registrationRoom;
+      if (!navigator.onLine || document.visibilityState !== 'visible' || registrationBusyRef.current ||
+          !localStorage.getItem(STORAGE_PENDING) || savedRoom !== registrationRoom) return;
+      retryRegistration();
+    };
+    retryIfReady();
+    const interval = window.setInterval(retryIfReady, 30_000);
+    window.addEventListener('online', retryIfReady);
+    document.addEventListener('visibilitychange', retryIfReady);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('online', retryIfReady);
+      document.removeEventListener('visibilitychange', retryIfReady);
+    };
+  }, [isRegistration, registrationRoom]);
 
   const onPhoto = (file?: File) => {
     if (!file) return;
@@ -1055,7 +1157,7 @@ function App() {
             <button id="registration-submit" className="button primary full-width" disabled={registrationBusy} type="submit">{registrationBusy ? <><RefreshCw className="spin" size={17} /> Sending…</> : <><CheckCircle2 size={18} /> Submit registration</>}</button>
             {registrationMessage && <div className={`inline-message ${registrationMessage.toLowerCase().includes('registered.') ? 'success' : ''}`}>{registrationMessage}</div>}
             {localStorage.getItem(STORAGE_PENDING) && !registrationBusy && !registrationMessage.toLowerCase().includes('registered.') && (
-              <div className="offline-actions"><span>Saved on this phone until the host is reachable.</span><button type="button" className="button secondary" onClick={retryRegistration}><RefreshCw size={15} /> Retry</button><button type="button" className="button ghost" onClick={copyOfflineDetails}><Copy size={15} /> Copy details</button></div>
+              <div className="offline-actions"><span>Not registered yet. Saved on this phone; it retries while this page is open.</span><button type="button" className="button secondary" onClick={retryRegistration}><RefreshCw size={15} /> Retry</button><button type="button" className="button ghost" onClick={copyOfflineDetails}><Copy size={15} /> Copy details</button></div>
             )}
           </form>
           <p className="privacy-note"><ShieldCheck size={14} /> Your details are sent directly to the auction host. No account or public database.</p>
@@ -1154,7 +1256,7 @@ function App() {
             <div className="auction-page">
               {!auction.auctionStarted && (
                 <section className="lobby-card">
-                  <div className="lobby-top"><span className="section-label"><Sparkles size={15} /> AUCTION DAY</span><span className="date-pill">26 DEC · 8:00 PM IST</span></div>
+                  <div className="lobby-top"><span className="section-label"><Sparkles size={15} /> AUCTION DAY</span><span className="date-pill">{formatAuctionStart(auction.rules.startAt)}</span></div>
                   <h2>{auctionStartsIn > 0 ? 'The court is almost ready.' : 'The court is yours.'}</h2>
                   <p className="muted">{auctionStartsIn > 0 ? 'Bidding unlocks at the scheduled start time, and the host must press Start.' : 'The scheduled start time has arrived. Waiting for the host to start.'}</p>
                   <Countdown target={auction.rules.startAt} />
@@ -1260,10 +1362,11 @@ function App() {
               {registrationPlayers.some((player) => player.registrationStatus === 'approved') && <details className="approved-registration-details"><summary>Approved registrations ({registrationPlayers.filter((player) => player.registrationStatus === 'approved').length})</summary><div className="registration-admin-list">{registrationPlayers.filter((player) => player.registrationStatus === 'approved').map((player) => <div className="registration-admin-row" key={player.id}><div className="admin-player-detail"><div className="player-list-avatar">{player.photo ? <img src={player.photo} alt="" /> : player.name.slice(0, 1)}</div><div><b>{player.name}{player.status === 'captain' && <span className="captain-tag"><Crown size={11} /> CAPTAIN</span>}</b><small>{player.mobileNumber} · {player.age} yrs · {player.village} · {player.position} · #{player.jerseyNumber} · {player.jerseySize}</small></div></div><button className="text-button" onClick={() => { setEditingPlayer(player.id); setEditFields(player); }}>Edit registration</button></div>)}</div></details>}
             </section>
             <section className="admin-card"><div className="admin-card-heading"><div><div className="admin-card-icon"><Activity size={19} /></div><div><h3>Auction rules</h3><p>All bids and budget checks are validated by the host.</p></div></div></div>
-              <div className="rules-grid"><label className="field">Team budget (points)<input type="number" min="1" value={hostState.rules.startingBudget} onChange={(e) => saveRule('startingBudget', e.target.value)} /></label><label className="field">Base price (points)<input type="number" min="1" value={hostState.rules.basePrice} onChange={(e) => saveRule('basePrice', e.target.value)} /></label><label className="field">Minimum squad<input type="number" min="1" max="10" value={hostState.rules.minSquad} onChange={(e) => saveRule('minSquad', e.target.value)} /></label><label className="field">Maximum squad<input type="number" min="1" max="10" value={hostState.rules.maxSquad} onChange={(e) => saveRule('maxSquad', e.target.value)} /></label><label className="field">Bid timer (seconds)<input type="number" min="15" max="120" value={hostState.rules.bidTimerSeconds} onChange={(e) => saveRule('bidTimerSeconds', e.target.value)} /></label><label className="field">Step below 1 Cr<input type="number" min="1" value={hostState.rules.bidStepBelowCr} onChange={(e) => saveRule('bidStepBelowCr', e.target.value)} /></label><label className="field">Step below 3 Cr<input type="number" min="1" value={hostState.rules.bidStepBelow3Cr} onChange={(e) => saveRule('bidStepBelow3Cr', e.target.value)} /></label><label className="field">Step from 3 Cr<input type="number" min="1" value={hostState.rules.bidStepFrom3Cr} onChange={(e) => saveRule('bidStepFrom3Cr', e.target.value)} /></label><label className="field">Auction start (IST)<input type="datetime-local" value={hostState.rules.startAt.slice(0, 16)} onChange={(e) => { if (e.target.value) saveRule('startAt', `${e.target.value}:00+05:30`); }} /></label></div>
+              <div className="rules-grid"><label className="field">Team budget (points)<input type="number" min="1" value={hostState.rules.startingBudget} onChange={(e) => saveRule('startingBudget', e.target.value)} /></label><label className="field">Base price (points)<input type="number" min="1" value={hostState.rules.basePrice} onChange={(e) => saveRule('basePrice', e.target.value)} /></label><label className="field">Minimum squad<input type="number" min="1" max="10" value={hostState.rules.minSquad} onChange={(e) => saveRule('minSquad', e.target.value)} /></label><label className="field">Maximum squad<input type="number" min="1" max="10" value={hostState.rules.maxSquad} onChange={(e) => saveRule('maxSquad', e.target.value)} /></label><label className="field">Bid timer (seconds)<input type="number" min="15" max="120" value={hostState.rules.bidTimerSeconds} onChange={(e) => saveRule('bidTimerSeconds', e.target.value)} /></label><label className="field">Step below 1 Cr<input type="number" min="1" value={hostState.rules.bidStepBelowCr} onChange={(e) => saveRule('bidStepBelowCr', e.target.value)} /></label><label className="field">Step below 3 Cr<input type="number" min="1" value={hostState.rules.bidStepBelow3Cr} onChange={(e) => saveRule('bidStepBelow3Cr', e.target.value)} /></label><label className="field">Step from 3 Cr<input type="number" min="1" value={hostState.rules.bidStepFrom3Cr} onChange={(e) => saveRule('bidStepFrom3Cr', e.target.value)} /></label><label className="field">Auction start (IST)<input type="datetime-local" value={toIstDateTimeInput(hostState.rules.startAt)} disabled={hostState.auctionStarted} onChange={(e) => { const scheduledAt = fromIstDateTimeInput(e.target.value); if (scheduledAt) saveRule('startAt', scheduledAt); else setNotice('Choose a valid auction date and time in IST.'); }} /></label></div>
+              <div className="rule-note"><Clock3 size={15} /><span>All schedule times use IST (UTC+05:30). Change this date or time before starting; the countdown updates for everyone in the room.</span></div>
               <div className="rule-note"><CircleHelp size={15} /><span>Bid increments: +10 L below 1 Cr, +25 L from 1 Cr to below 3 Cr, +50 L from 3 Cr. Team budget must reserve base price for every remaining slot up to the minimum squad size. Captains are outside the squad count.</span></div>
             </section>
-            <section className="admin-card auction-admin-card"><div className="admin-card-heading"><div><div className="admin-card-icon"><Play size={19} /></div><div><h3>Live controls</h3><p>{hostState.auctionStarted ? 'Manage the current player and auction timer.' : 'Start unlocks at the scheduled 8:00 PM IST start.'}</p></div></div></div>
+            <section className="admin-card auction-admin-card"><div className="admin-card-heading"><div><div className="admin-card-icon"><Play size={19} /></div><div><h3>Live controls</h3><p>{hostState.auctionStarted ? 'Manage the current player and auction timer.' : `Start unlocks at ${formatAuctionStart(hostState.rules.startAt)}.`}</p></div></div></div>
               <div className="button-row wrap">
                 {!hostState.auctionStarted ? <button className="button primary" disabled={Date.parse(hostState.rules.startAt) > Date.now() || !canStartAuction} onClick={() => {
                   if (!canStartAuction) {

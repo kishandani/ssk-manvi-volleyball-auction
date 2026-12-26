@@ -7,7 +7,7 @@ A mobile-first React/PWA auction room. The host phone owns the temporary auction
 - Host-created, six-character room code restored from the host phone's local storage after a refresh.
 - Three editable team names and colours, private captain PIN hashes, and an exactly-three-captain setup before the auction can start.
 - Host-validated captain bids, budget and squad limits, reserve-base-price checks, bid increment tiers, timer extension, pause, sale confirmation, unsold second round and sale undo.
-- An Admin screen with separate published-site live-join and registration QR codes, each with its room-specific link and Copy/Share actions; pending host review, duplicate-mobile checks, and offline form save/retry/copy.
+- An Admin screen with separate published-site live-join and registration QR codes, each with its room-specific link and Copy/Share actions; pending host review, duplicate-mobile checks, and an offline registration queue with automatic retry, manual retry and copy.
 - Viewer and captain access, live player/team/results views, persisted room chat, host message moderation and chat rate limiting.
 - JSON host backup/restore, CSV results export, automatic cleanup of older demo rosters/default team labels, and a host-only clear-data action.
 - Installable PWA, responsive portrait/landscape design, and GitHub Actions deployment to GitHub Pages.
@@ -60,7 +60,7 @@ Do not add a GitHub token, captain PIN, or other secret to source code or build 
 1. On the host phone, select **Host a new auction**. This creates three empty teams and an empty player pool; the room code remains the same when the host refreshes.
 2. Open **Admin**. Review team names, assign exactly three captains, and set a different 4–12 digit PIN for each team. Give each PIN privately to its captain; it is never broadcast in room state. Admin shows separate published-site QRs, links, and Copy/Share actions for **Watch / Captain join** and **Player / Captain registration**.
 3. Share the registration QR/link. Applications are pending until the host approves, edits or rejects them. The host can select captain applicants for one of the three teams or convert an unselected captain applicant into a player.
-4. Registration and the player pool can be reviewed before the scheduled auction time. The **Start auction** button unlocks at 8:00 PM IST on 26 December 2026. It also requires three captain assignments and all three PINs.
+4. Registration and the player pool can be reviewed before the scheduled auction time. The host can edit the IST date and time in **Auction rules**; every connected device receives the updated schedule and countdown. **Start auction** unlocks at that time and still requires three captain assignments and all three PINs.
 5. Press **Pick next player** in Admin. The host receives bids in order and accepts only the first valid bid it receives. At timer zero bidding locks until the host confirms a sale or marks the player unsold.
 6. After all round-one players are handled, press **Start second round** to return round-one unsold players to the pool.
 7. Export a JSON backup from Admin during the event. Export the CSV results when finished. Existing saved rooms and imported backups are automatically cleaned of the old demo roster and unchanged demo team labels; registrations and custom team names remain.
@@ -69,7 +69,7 @@ Do not add a GitHub token, captain PIN, or other secret to source code or build 
 
 Defaults are 10,00,00,000 points per team, a 20,00,000-point base price, minimum squad 6, maximum squad 10, and a 30-second timer. Bid increments are +10,00,000 below 1 Cr, +25,00,000 from 1 Cr to below 3 Cr, and +50,00,000 from 3 Cr. The host reserves the base price for every slot still needed to reach the minimum squad. Captains do not count toward team squad size.
 
-The room state, messages and registration list are stored in the host phone's browser local storage, not on a server. A JSON export is the recovery mechanism; back it up securely because it contains personal registration details. Participants receive public player details only; mobile numbers are stripped from every room update.
+The room state, messages and registration list are stored in the host phone's browser local storage, not on a server. If the host is offline, a submitted registration is queued on the applicant's phone and automatically retried while the registration page is open; it is not marked Registered until the host receives it. The applicant can retry manually or copy the details for the host to import. A JSON export is the recovery mechanism; back it up securely because it contains personal registration details. Participants receive public player details only; mobile numbers are stripped from every room update.
 
 ## Test checklist (five phones)
 
@@ -80,7 +80,7 @@ The room state, messages and registration list are stored in the host phone's br
 - [ ] Set three distinct team names, select one captain per team, and set three different PINs. Confirm Start stays disabled until three assignments and PINs exist.
 - [ ] Submit two registrations with the same mobile number; confirm the duplicate is rejected. Approve, edit and reject a pending application; confirm mobile numbers appear only in Admin.
 - [ ] Close registration; confirm new registration attempts are rejected. Reopen it.
-- [ ] Before the configured start time, confirm Start is disabled. At/after the start time, start the auction and pick a player.
+- [ ] Change the auction date/time in Admin and confirm the connected lobby shows the same IST schedule. Set it in the future and confirm Start is disabled, then set it to now/past and confirm Start unlocks once the captains and PINs are ready.
 - [ ] Confirm the timer locks at zero, no bid is accepted after lock, and only the host can confirm Sold/Unsold.
 - [ ] Confirm a valid sale subtracts the winning bid, undo restores the budget and player, and round two restores unsold players.
 - [ ] Export and import a JSON backup; export the results CSV; use Clear all data only after confirming the warning.
@@ -99,7 +99,7 @@ The room state, messages and registration list are stored in the host phone's br
 - [ ] Join with a room code and viewer name; confirm live player, bid, team and result updates appear, with no Bid button.
 - [ ] Send chat and an emoji; confirm the host can remove a message and rapid messages are rate-limited.
 - [ ] Open the registration QR/link, submit a player application with consent, then verify the host must approve it before it enters the auction pool.
-- [ ] Try an offline registration submission; verify the form remains on the phone and Retry/Copy details are available.
+- [ ] Submit a registration while the host is offline; verify it is marked not registered, remains saved after refresh, offers Retry/Copy, and is automatically sent when the host returns. Confirm Registered appears only after host receipt.
 - [ ] Check the app at 360 px and 430 px widths in portrait and in landscape. Confirm chat does not cover captain bidding controls.
 
 ## Project structure
