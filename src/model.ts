@@ -223,14 +223,26 @@ export function removeDemoPlayers(state: StoredState): { state: StoredState; rem
   const captainTeamIds = new Set(
     state.teams.filter((team) => team.captainPlayerId && demoIds.has(team.captainPlayerId)).map((team) => team.id),
   );
+  const legacyTeamNames: Record<string, string> = {
+    'team-amber': 'Manvi Strikers',
+    'team-cyan': 'Heggunda Hawks',
+    'team-violet': 'Kavital Kings',
+  };
 
   return {
     removedCount: demoPlayers.length,
     state: {
       ...state,
-      teams: state.teams.map((team) => captainTeamIds.has(team.id)
-        ? { ...team, captainName: '', captainPlayerId: undefined, budget: team.budget + (refunds.get(team.id) || 0) }
-        : { ...team, budget: team.budget + (refunds.get(team.id) || 0) }),
+      teams: state.teams.map((team, index) => {
+        const migrated = {
+          ...team,
+          name: team.name === legacyTeamNames[team.id] ? `Team ${index + 1}` : team.name,
+          budget: team.budget + (refunds.get(team.id) || 0),
+        };
+        return captainTeamIds.has(team.id)
+          ? { ...migrated, captainName: '', captainPlayerId: undefined }
+          : migrated;
+      }),
       captainPinHashes: Object.fromEntries(
         Object.entries(state.captainPinHashes).filter(([teamId]) => !captainTeamIds.has(teamId)),
       ),

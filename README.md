@@ -9,7 +9,7 @@ A mobile-first React/PWA auction room. The host phone owns the temporary auction
 - Host-validated captain bids, budget and squad limits, reserve-base-price checks, bid increment tiers, timer extension, pause, sale confirmation, unsold second round and sale undo.
 - An Admin screen with separate published-site live-join and registration QR codes, each with its room-specific link and Copy/Share actions; pending host review, duplicate-mobile checks, and offline form save/retry/copy.
 - Viewer and captain access, live player/team/results views, persisted room chat, host message moderation and chat rate limiting.
-- JSON host backup/restore, CSV results export, automatic cleanup of older demo rosters, and a host-only clear-data action.
+- JSON host backup/restore, CSV results export, automatic cleanup of older demo rosters/default team labels, and a host-only clear-data action.
 - Installable PWA, responsive portrait/landscape design, and GitHub Actions deployment to GitHub Pages.
 
 ## Run on a computer
@@ -63,7 +63,7 @@ Do not add a GitHub token, captain PIN, or other secret to source code or build 
 4. Registration and the player pool can be reviewed before the scheduled auction time. The **Start auction** button unlocks at 5:00 PM IST on 26 December 2026. It also requires three captain assignments and all three PINs.
 5. Press **Pick next player** in Admin. The host receives bids in order and accepts only the first valid bid it receives. At timer zero bidding locks until the host confirms a sale or marks the player unsold.
 6. After all round-one players are handled, press **Start second round** to return round-one unsold players to the pool.
-7. Export a JSON backup from Admin during the event. Export the CSV results when finished. Existing saved rooms and imported backups are automatically cleaned of the old demo roster; registrations and their details remain.
+7. Export a JSON backup from Admin during the event. Export the CSV results when finished. Existing saved rooms and imported backups are automatically cleaned of the old demo roster and unchanged demo team labels; registrations and custom team names remain.
 
 ### Auction values
 
