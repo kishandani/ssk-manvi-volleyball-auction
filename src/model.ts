@@ -9,7 +9,7 @@ export interface Player {
   mobileNumber: string;
   age: number;
   village: string;
-  position: Position;
+  position: Position | '';
   jerseyNumber: number;
   jerseySize: string;
   experience: string;
@@ -87,6 +87,7 @@ export interface AuctionState {
 
 export interface StoredState extends AuctionState {
   captainPinHashes: Record<string, string>;
+  defaultRosterLoaded?: boolean;
 }
 
 export interface JoinPayload {
@@ -105,6 +106,35 @@ const BASE_PRICE = 2_000_000;
 const STARTING_BUDGET = 100_000_000;
 const LEGACY_START_AT = '2026-12-26T17:00:00+05:30';
 const AUCTION_START_AT = '2026-12-26T20:00:00+05:30';
+export const DEFAULT_PLAYER_NAMES = [
+  'Shridhar Pawar', 'Laxman Pawar', 'Anil Pawar', 'Kishan Dani', 'Raghavendra Dani',
+  'Bhuvan Dani', 'Manjunath Jarthari', 'Vishal Dani', 'Ratan Dani', 'Akash Dani',
+  'Ganesh Basude', 'Shree Laxmansa Pawar', 'Srikant Rangrej', 'Raghu Rangrej',
+  'Gayas Anna', 'Ranjith', 'Vishwanath Pawar', 'Shivu Pawar', 'Yallappa Rajoli',
+  'Gangadhar Pawar', 'Mehgraj Dani', 'Karthik Jarthari (Chinnu)',
+] as const;
+
+function normalizePlayerName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function makeDefaultPlayers(): Player[] {
+  return DEFAULT_PLAYER_NAMES.map((name, index) => ({
+    id: `roster-${String(index + 1).padStart(2, '0')}`,
+    name,
+    mobileNumber: '',
+    age: 0,
+    village: '',
+    position: '',
+    jerseyNumber: 0,
+    jerseySize: '',
+    experience: '',
+    consent: false,
+    applicationCaptain: false,
+    registrationStatus: 'approved',
+    status: 'ready',
+  }));
+}
 
 export function makeRoomCode(): string {
   return Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, '7');
@@ -120,7 +150,8 @@ export function createInitialState(roomCode = makeRoomCode()): StoredState {
     roomCode,
     createdAt: Date.now(),
     teams,
-    players: [],
+    players: makeDefaultPlayers(),
+    defaultRosterLoaded: true,
     rules: {
       startingBudget: STARTING_BUDGET,
       basePrice: BASE_PRICE,
@@ -215,6 +246,8 @@ export function migrateLegacyRoom(state: StoredState): {
   removedCount: number;
   resetTeamCount: number;
   updatedStartTime: boolean;
+  addedRosterCount: number;
+  seededRoster: boolean;
 } {
   const demoPlayers = state.players.filter((player) => player.id.startsWith('sample-'));
   const demoIds = new Set(demoPlayers.map((player) => player.id));
@@ -225,8 +258,13 @@ export function migrateLegacyRoom(state: StoredState): {
   };
   const resetTeamCount = state.teams.filter((team) => team.name === legacyTeamNames[team.id]).length;
   const updatedStartTime = state.rules.startAt === LEGACY_START_AT;
-  if (demoPlayers.length === 0 && resetTeamCount === 0 && !updatedStartTime) {
-    return { state, removedCount: 0, resetTeamCount: 0, updatedStartTime: false };
+  const seededRoster = state.defaultRosterLoaded !== true;
+  const existingNames = new Set(state.players.map((player) => normalizePlayerName(player.name)));
+  const addedPlayers = seededRoster
+    ? makeDefaultPlayers().filter((player) => !existingNames.has(normalizePlayerName(player.name)))
+    : [];
+  if (demoPlayers.length === 0 && resetTeamCount === 0 && !updatedStartTime && !seededRoster) {
+    return { state, removedCount: 0, resetTeamCount: 0, updatedStartTime: false, addedRosterCount: 0, seededRoster: false };
   }
 
   const refunds = new Map<string, number>();
@@ -243,8 +281,11 @@ export function migrateLegacyRoom(state: StoredState): {
     removedCount: demoPlayers.length,
     resetTeamCount,
     updatedStartTime,
+    addedRosterCount: addedPlayers.length,
+    seededRoster,
     state: {
       ...state,
+      defaultRosterLoaded: true,
       rules: updatedStartTime ? { ...state.rules, startAt: AUCTION_START_AT } : state.rules,
       teams: state.teams.map((team, index) => {
         const migrated = {
@@ -259,7 +300,7 @@ export function migrateLegacyRoom(state: StoredState): {
       captainPinHashes: Object.fromEntries(
         Object.entries(state.captainPinHashes).filter(([teamId]) => !captainTeamIds.has(teamId)),
       ),
-      players: state.players.filter((player) => !demoIds.has(player.id)),
+      players: [...state.players.filter((player) => !demoIds.has(player.id)), ...addedPlayers],
       history: state.history.filter((event) => !event.playerId || !demoIds.has(event.playerId)),
       ...(currentWasDemo ? {
         currentPlayerId: null,
@@ -287,11 +328,11 @@ export function loadStoredState(): StoredState | null {
       return null;
     }
     const migrated = migrateLegacyRoom(state);
-    if (migrated.removedCount > 0 || migrated.resetTeamCount > 0 || migrated.updatedStartTime) {
+    if (migrated.removedCount > 0 || migrated.resetTeamCount > 0 || migrated.updatedStartTime || migrated.seededRoster) {
       saveStoredState(migrated.state);
       localStorage.setItem(
         'ssk-auction-demo-cleanup',
-        `${migrated.removedCount}:${migrated.resetTeamCount}:${Number(migrated.updatedStartTime)}`,
+        `${migrated.removedCount}:${migrated.resetTeamCount}:${Number(migrated.updatedStartTime)}:${migrated.addedRosterCount}`,
       );
     }
     return migrated.state;

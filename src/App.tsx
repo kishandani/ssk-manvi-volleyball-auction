@@ -6,8 +6,8 @@ import QRCode from 'qrcode';
 import {
   Activity, ArrowLeft, Check, CheckCircle2, ChevronRight, CircleHelp, Clock3, Copy,
   Crown, Download, FileUp, ImagePlus, LockKeyhole, Menu, MessageCircle, Minus, Pause, Play,
-  Plus, Radio, RefreshCw, RotateCcw, Share2, ShieldCheck, Sparkles, Trophy, Upload, Users,
-  Volleyball, X, Zap,
+  Plus, Radio, RefreshCw, RotateCcw, Share2, ShieldCheck, Sparkles, Trash2, Trophy, Upload,
+  Users, Volleyball, X, Zap,
 } from 'lucide-react';
 import {
   bidStep, createInitialState, formatCompact, formatPoints, getCurrentPlayer, getTeamRoster,
@@ -63,6 +63,10 @@ function makeId(prefix = 'item'): string {
 
 function normalizedMobile(mobile: string): string {
   return mobile.replace(/\D/g, '').slice(-10);
+}
+
+function normalizedName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 function toIstDateTimeInput(value: string): string {
@@ -183,7 +187,7 @@ function App() {
       : auction.rules.basePrice
     : 0;
   const canStartAuction = Boolean(hostState && hostState.teams.length === 3 &&
-    hostState.teams.every((team) => team.captainName.trim() && hostState.captainPinHashes[team.id]));
+    hostState.teams.every((team) => team.captainPlayerId && team.captainName.trim() && hostState.captainPinHashes[team.id]));
   const canLocalBid = Boolean(
     !isHost && clientIdentity?.role === 'Captain' && localTeam && auction?.auctionStarted &&
     !auction.auctionPaused && !auction.auctionLocked && auction.currentPlayerId &&
@@ -205,11 +209,12 @@ function App() {
     const cleanup = localStorage.getItem('ssk-auction-demo-cleanup');
     if (!cleanup) return;
     localStorage.removeItem('ssk-auction-demo-cleanup');
-    const [removedCount = 0, resetTeamCount = 0, updatedStartTime = 0] = cleanup.split(':').map(Number);
+    const [removedCount = 0, resetTeamCount = 0, updatedStartTime = 0, addedRosterCount = 0] = cleanup.split(':').map(Number);
     const changes = [
       removedCount > 0 ? `removed ${removedCount} demo players` : '',
       resetTeamCount > 0 ? `reset ${resetTeamCount} old demo team names` : '',
       updatedStartTime > 0 ? 'updated the scheduled start to 8:00 PM IST' : '',
+      addedRosterCount > 0 ? `added ${addedRosterCount} players from the supplied roster` : '',
     ].filter(Boolean);
     if (changes.length > 0) setNotice(`This saved room was cleaned up: ${changes.join(' and ')}. Your registrations were kept.`);
   }, []);
@@ -372,7 +377,7 @@ function App() {
     if (!current.registrationOpen) return { ok: false, message: 'Registration is currently closed.' };
     if (!form.consent || !form.name?.trim() || !form.village?.trim() ||
         !Number.isInteger(form.age) || form.age < 13 || form.age > 60 ||
-        !POSITIONS.includes(form.position) || !Number.isInteger(form.jerseyNumber) ||
+        !POSITIONS.some((position) => position === form.position) || !Number.isInteger(form.jerseyNumber) ||
         form.jerseyNumber < 0 || form.jerseyNumber > 99 || !SIZES.includes(form.jerseySize) ||
         !form.experience?.trim() || (form.applicationCaptain && !form.preferredTeamName?.trim())) {
       return { ok: false, message: 'Registration details are invalid or consent is missing.' };
@@ -572,7 +577,7 @@ function App() {
     const state = createInitialState();
     publishHostState(state);
     setActiveTab('admin');
-    setNotice(`Room ${state.roomCode} is ready. Save captain PINs in Admin.`);
+    setNotice(`Room ${state.roomCode} is ready with ${state.players.length} players. Select team captains and save their PINs in Admin.`);
   };
 
   const sendMessage = (message: WireMessage) => {
@@ -745,23 +750,49 @@ function App() {
 
   const selectCaptain = (player: Player, team: Team) => {
     if (!hostState) return;
-    const previousTeam = hostState.teams.find((candidate) => candidate.captainName === player.name);
-    const currentlySelected = hostState.teams.filter((candidate) => candidate.captainName).length;
-    if (!previousTeam && currentlySelected >= 3) {
+    const targetTeam = hostState.teams.find((candidate) => candidate.id === team.id);
+    if (targetTeam?.captainPlayerId === player.id) return;
+    const previousTeam = hostState.teams.find((candidate) => candidate.captainPlayerId === player.id);
+    const currentlySelected = hostState.teams.filter((candidate) => candidate.captainPlayerId).length;
+    if (!targetTeam?.captainPlayerId && !previousTeam && currentlySelected >= 3) {
       setNotice('Exactly 3 captains can be selected. Remove a selection before choosing another.');
       return;
     }
+    const pinTeamIdsToClear = new Set([team.id, ...(previousTeam ? [previousTeam.id] : [])]);
+    const replacedCaptainId = targetTeam?.captainPlayerId;
     updateHost((state) => ({
       ...state,
       teams: state.teams.map((candidate) => candidate.id === team.id
         ? { ...candidate, captainName: player.name, captainPlayerId: player.id }
-        : candidate.captainName === player.name ? { ...candidate, captainName: '', captainPlayerId: undefined } : candidate),
+        : candidate.captainPlayerId === player.id
+          ? { ...candidate, captainName: '', captainPlayerId: undefined }
+          : candidate),
+      captainPinHashes: Object.fromEntries(
+        Object.entries(state.captainPinHashes).filter(([teamId]) => !pinTeamIdsToClear.has(teamId)),
+      ),
       players: state.players.map((candidate) => candidate.id === player.id
         ? { ...candidate, registrationStatus: 'approved', applicationCaptain: true, status: 'captain' }
-        : candidate.status === 'captain' && !state.teams.some((oldTeam) => oldTeam.id !== team.id && oldTeam.captainPlayerId === candidate.id)
+        : candidate.id === replacedCaptainId
           ? { ...candidate, status: 'ready' } : candidate),
     }));
-    setNotice(`${player.name} assigned as captain of ${team.name}.`);
+    setNotice(`${player.name} assigned as captain of ${team.name}. Set a new PIN for this captain.`);
+  };
+
+  const clearCaptain = (team: Team) => {
+    if (!hostState || !team.captainName) return;
+    updateHost((state) => ({
+      ...state,
+      teams: state.teams.map((candidate) => candidate.id === team.id
+        ? { ...candidate, captainName: '', captainPlayerId: undefined }
+        : candidate),
+      captainPinHashes: Object.fromEntries(
+        Object.entries(state.captainPinHashes).filter(([teamId]) => teamId !== team.id),
+      ),
+      players: state.players.map((player) => player.id === team.captainPlayerId
+        ? { ...player, status: 'ready' }
+        : player),
+    }));
+    setNotice(`Captain removed from ${team.name}. Assign a captain and set a new PIN before starting.`);
   };
 
   const setCaptainPin = async (teamId: string) => {
@@ -811,20 +842,103 @@ function App() {
   const saveEditedPlayer = (playerId: string) => {
     const current = hostRef.current;
     const existing = current?.players.find((player) => player.id === playerId);
-    const mobile = normalizedMobile(String(editFields.mobileNumber ?? existing?.mobileNumber ?? ''));
-    if (current?.players.some((player) => player.id !== playerId && normalizedMobile(player.mobileNumber) === mobile)) {
+    if (!current || !existing) return;
+    const name = String(editFields.name ?? existing.name).trim();
+    const mobileInput = String(editFields.mobileNumber ?? existing.mobileNumber).trim();
+    const mobile = normalizedMobile(mobileInput);
+    const age = Number(editFields.age ?? existing.age);
+    const jerseyNumber = Number(editFields.jerseyNumber ?? existing.jerseyNumber);
+    if (!name) {
+      setNotice('Player name cannot be empty.');
+      return;
+    }
+    if (mobileInput && mobile.length !== 10) {
+      setNotice('Enter a valid 10-digit mobile number or leave it blank.');
+      return;
+    }
+    if (mobile && current.players.some((player) =>
+      player.id !== playerId && normalizedMobile(player.mobileNumber) === mobile)) {
       setNotice('That mobile number belongs to another registration.');
+      return;
+    }
+    if (age !== 0 && (!Number.isInteger(age) || age < 13 || age > 60)) {
+      setNotice('Age must be blank or between 13 and 60.');
+      return;
+    }
+    if (!Number.isInteger(jerseyNumber) || jerseyNumber < 0 || jerseyNumber > 99) {
+      setNotice('Jersey number must be between 0 and 99.');
       return;
     }
     updateHost((state) => ({
       ...state,
+      teams: state.teams.map((team) => team.captainPlayerId === playerId
+        ? { ...team, captainName: name }
+        : team),
       players: state.players.map((player) => player.id === playerId
-        ? { ...player, ...editFields, mobileNumber: normalizedMobile(String(editFields.mobileNumber ?? player.mobileNumber)) }
+        ? { ...player, ...editFields, name, age, jerseyNumber, mobileNumber: mobile }
         : player),
     }));
     setEditingPlayer(null);
     setEditFields({});
     setNotice('Player details updated.');
+  };
+
+  const addManualPlayer = () => {
+    const name = window.prompt('Enter the player name:')?.trim();
+    if (!name) return;
+    const current = hostRef.current;
+    if (current?.players.some((player) => normalizedName(player.name) === normalizedName(name))) {
+      setNotice(`${name} is already in the player list.`);
+      return;
+    }
+    const player: Player = {
+      id: makeId('manual'),
+      name,
+      mobileNumber: '',
+      age: 0,
+      village: '',
+      position: '',
+      jerseyNumber: 0,
+      jerseySize: '',
+      experience: '',
+      consent: false,
+      applicationCaptain: false,
+      registrationStatus: 'approved',
+      status: 'ready',
+    };
+    updateHost((state) => ({ ...state, players: [...state.players, player] }));
+    setEditingPlayer(player.id);
+    setEditFields(player);
+    setNotice(`${name} added to the player list.`);
+  };
+
+  const deletePlayer = (player: Player) => {
+    const current = hostRef.current;
+    if (!current) return;
+    if (player.status === 'sold' || player.status === 'current') {
+      setNotice('A sold player must be restored, or the current player must be resolved, before they can be removed.');
+      return;
+    }
+    if (current.auctionStarted && player.status === 'captain') {
+      setNotice('A captain cannot be removed after the auction has started.');
+      return;
+    }
+    if (!window.confirm(`Remove ${player.name} from this auction?`)) return;
+    const captainTeamIds = current.teams
+      .filter((team) => team.captainPlayerId === player.id)
+      .map((team) => team.id);
+    updateHost((state) => ({
+      ...state,
+      teams: state.teams.map((team) => captainTeamIds.includes(team.id)
+        ? { ...team, captainName: '', captainPlayerId: undefined }
+        : team),
+      captainPinHashes: Object.fromEntries(
+        Object.entries(state.captainPinHashes).filter(([teamId]) => !captainTeamIds.includes(teamId)),
+      ),
+      players: state.players.filter((candidate) => candidate.id !== player.id),
+      history: state.history.filter((event) => event.playerId !== player.id),
+    }));
+    setNotice(`${player.name} removed from the player list.`);
   };
 
   const shareRoom = async () => {
@@ -895,6 +1009,7 @@ function App() {
         migrated.removedCount > 0 ? `removed ${migrated.removedCount} demo players` : '',
         migrated.resetTeamCount > 0 ? `reset ${migrated.resetTeamCount} old demo team names` : '',
         migrated.updatedStartTime ? 'updated the scheduled start to 8:00 PM IST' : '',
+        migrated.addedRosterCount > 0 ? `added ${migrated.addedRosterCount} players from the supplied roster` : '',
       ].filter(Boolean);
       setNotice(changes.length > 0
         ? `Backup restored; ${changes.join(' and ')}. Real registrations were kept.`
@@ -1050,7 +1165,7 @@ function App() {
       mobileNumber: saved.mobileNumber,
       age: String(saved.age),
       village: saved.village,
-      position: saved.position,
+      position: POSITIONS.find((position) => position === saved.position) || 'Attacker',
       jerseyNumber: String(saved.jerseyNumber),
       jerseySize: saved.jerseySize,
       experience: saved.experience,
@@ -1203,7 +1318,8 @@ function App() {
   const auctionStartsIn = Math.max(0, Date.parse(auction.rules.startAt) - now);
   const registrationPlayers = auction.players.filter((player) => player.id.startsWith('player-') || player.id.startsWith('applicant-'));
   const applicants = registrationPlayers.filter((player) => player.registrationStatus === 'pending');
-  const approvedPlayers = auction.players.filter((player) => player.registrationStatus === 'approved');
+  const approvedPlayers = auction.players.filter((player) =>
+    player.registrationStatus === 'approved' && player.status !== 'captain');
   const playerToEdit = auction.players.find((player) => player.id === editingPlayer);
   const registrationUrl = registrationLink(auction.roomCode);
   const liveJoinUrl = joinLink(auction.roomCode);
@@ -1279,13 +1395,13 @@ function App() {
                       <div className="player-hero">
                         <div className="player-avatar" style={currentPlayer.photo ? { backgroundImage: `url(${currentPlayer.photo})` } : undefined}>
                           {!currentPlayer.photo && <span>{currentPlayer.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span>}
-                          <div className="jersey-tag">#{String(currentPlayer.jerseyNumber).padStart(2, '0')}</div>
+                          <div className="jersey-tag">{currentPlayer.jerseyNumber > 0 ? `#${String(currentPlayer.jerseyNumber).padStart(2, '0')}` : '—'}</div>
                         </div>
                         <div className="player-identity">
-                          <span className="position-pill">{currentPlayer.position}</span>
+                          <span className="position-pill">{currentPlayer.position || 'Position not set'}</span>
                           <h2>{currentPlayer.name}</h2>
-                          <p><span>{currentPlayer.village}</span><i />{currentPlayer.age} yrs<i />{currentPlayer.experience}</p>
-                          <span className="jersey-size">Jersey {currentPlayer.jerseySize}</span>
+                          <p>{[currentPlayer.village || 'Village not set', currentPlayer.age > 0 ? `${currentPlayer.age} yrs` : 'Age not set', currentPlayer.experience].filter(Boolean).map((detail, index) => <span key={detail}>{index > 0 && <i />}{detail}</span>)}</p>
+                          <span className="jersey-size">{currentPlayer.jerseySize ? `Jersey ${currentPlayer.jerseySize}` : 'Jersey size not set'}</span>
                         </div>
                       </div>
                       <div className="bid-board">
@@ -1344,7 +1460,8 @@ function App() {
 
           {activeTab === 'players' && <div className="content-card"><div className="section-title"><span>PLAYER POOL</span><small>{approvedPlayers.length} approved</small></div><div className="player-list">{auction.players.map((player) => {
             const soldTeam = auction.teams.find((team) => team.id === player.soldTeamId);
-            return <div className="player-list-row" key={player.id}><div className="player-list-avatar">{player.photo ? <img src={player.photo} alt="" /> : player.name.slice(0, 1).toUpperCase()}</div><div className="player-list-info"><b>{player.name}</b><small>{player.position} · {player.village} · #{player.jerseyNumber}</small></div><span className={`status-label ${player.status}`}>{player.registrationStatus === 'pending' ? 'PENDING' : soldTeam ? soldTeam.name : player.status.toUpperCase()}</span>{player.status === 'sold' && <strong className="player-price">{formatCompact(player.soldPrice || 0)}</strong>}</div>;
+            const details = [player.position, player.village, player.jerseyNumber > 0 ? `#${player.jerseyNumber}` : 'Details not set'].filter(Boolean).join(' · ');
+            return <div className="player-list-row" key={player.id}><div className="player-list-avatar">{player.photo ? <img src={player.photo} alt="" /> : player.name.slice(0, 1).toUpperCase()}</div><div className="player-list-info"><b>{player.name}</b><small>{details}</small></div><span className={`status-label ${player.status}`}>{player.registrationStatus === 'pending' ? 'PENDING' : soldTeam ? soldTeam.name : player.status.toUpperCase()}</span>{player.status === 'sold' && <strong className="player-price">{formatCompact(player.soldPrice || 0)}</strong>}</div>;
           })}</div>{auction.players.length === 0 && <div className="empty-state">No players are in the pool yet. Share the registration QR with your players.</div>}</div>}
 
           {activeTab === 'admin' && isHost && hostState && <div className="admin-page">
@@ -1353,8 +1470,11 @@ function App() {
               <div className="admin-qr-item"><h4>Watch / Captain join</h4>{joinQr && <img src={joinQr} alt={`Watch or captain join QR code for room ${auction.roomCode}`} />}<code>{liveJoinUrl}</code><div className="button-row"><button className="button secondary" onClick={() => void copyText(liveJoinUrl, 'Live room link copied.')}><Copy size={14} /> Copy</button><button className="button ghost" onClick={() => void shareJoinRoom()}><Share2 size={14} /> Share</button></div></div>
               <div className="admin-qr-item"><h4>Player / Captain registration</h4>{qrData && <img src={qrData} alt={`Player or captain registration QR code for room ${auction.roomCode}`} />}<code>{registrationUrl}</code><div className="button-row"><button className="button secondary" onClick={() => void copyText(registrationUrl, 'Registration link copied.')}><Copy size={14} /> Copy</button><button className="button ghost" onClick={() => void shareRoom()}><Share2 size={14} /> Share</button></div></div>
             </div><label className="toggle-inline registration-toggle"><input type="checkbox" checked={hostState.registrationOpen} onChange={(e) => updateHost((state) => ({ ...state, registrationOpen: e.target.checked }))} /> Registration {hostState.registrationOpen ? 'open' : 'closed'}</label></section>
-            <section className="admin-card"><div className="admin-card-heading"><div><div className="admin-card-icon"><Crown size={19} /></div><div><h3>Teams & captain PINs</h3><p>Set a private 4–12 digit PIN for each team captain.</p></div></div><span className={`tiny-status ${hostState.teams.filter((team) => team.captainName).length === 3 ? 'good' : ''}`}>{hostState.teams.filter((team) => team.captainName).length} / 3 CAPTAINS</span></div>
-              {hostState.teams.map((team) => <div className="captain-admin-row" key={team.id} style={{ '--team-color': team.color } as React.CSSProperties}><span className="team-dot" /><label className="field team-name-field">Team name<input value={team.name} maxLength={28} onChange={(e) => saveTeamName(team.id, e.target.value)} /></label><label className="field">Captain name<input value={team.captainName} placeholder="Select below or enter" onChange={(e) => updateHost((state) => ({ ...state, teams: state.teams.map((candidate) => candidate.id === team.id ? { ...candidate, captainName: e.target.value.slice(0, 32) } : candidate) }))} /></label><label className="field">Captain PIN<input type="password" inputMode="numeric" maxLength={12} placeholder={hostState.captainPinHashes[team.id] ? 'PIN saved · replace' : 'Set PIN'} value={captainPins[team.id] || ''} onChange={(e) => setCaptainPins({ ...captainPins, [team.id]: e.target.value.replace(/\D/g, '') })} /></label><button className="icon-button save-pin" onClick={() => void setCaptainPin(team.id)} aria-label={`Save ${team.name} PIN`}><Check size={16} /></button></div>)}
+            <section className="admin-card"><div className="admin-card-heading"><div><div className="admin-card-icon"><Crown size={19} /></div><div><h3>Teams & captain PINs</h3><p>Select one player for each team, then set a private 4–12 digit PIN.</p></div></div><span className={`tiny-status ${hostState.teams.filter((team) => team.captainPlayerId).length === 3 ? 'good' : ''}`}>{hostState.teams.filter((team) => team.captainPlayerId).length} / 3 CAPTAINS</span></div>
+              {hostState.teams.map((team) => <div className="captain-admin-row" key={team.id} style={{ '--team-color': team.color } as React.CSSProperties}><span className="team-dot" /><label className="field team-name-field">Team name<input value={team.name} maxLength={28} onChange={(e) => saveTeamName(team.id, e.target.value)} /></label><label className="field">Captain<select value={team.captainPlayerId || (team.captainName ? '__manual__' : '')} onChange={(e) => { const player = hostState.players.find((candidate) => candidate.id === e.target.value); if (player) selectCaptain(player, team); else if (!e.target.value) clearCaptain(team); }}><option value="">Select captain</option>{team.captainName && !team.captainPlayerId && <option value="__manual__" disabled>{team.captainName} · choose a roster player</option>}{hostState.players.filter((player) => player.registrationStatus !== 'rejected' && (player.status === 'ready' || player.status === 'captain')).map((player) => <option key={player.id} value={player.id}>{player.name}</option>)}</select></label><label className="field">Captain PIN<input type="password" inputMode="numeric" maxLength={12} placeholder={hostState.captainPinHashes[team.id] ? 'PIN saved · replace' : 'Set PIN'} value={captainPins[team.id] || ''} onChange={(e) => setCaptainPins({ ...captainPins, [team.id]: e.target.value.replace(/\D/g, '') })} /></label><button className="icon-button save-pin" onClick={() => void setCaptainPin(team.id)} aria-label={`Save ${team.name} PIN`}><Check size={16} /></button></div>)}
+            </section>
+            <section className="admin-card"><div className="admin-card-heading"><div><div className="admin-card-icon"><Volleyball size={19} /></div><div><h3>Player roster <span className="count-badge">{hostState.players.length}</span></h3><p>Add, edit or remove players. Details can be completed later.</p></div></div><button className="button secondary small" onClick={addManualPlayer}><Plus size={14} /> Add player</button></div>
+              <div className="registration-admin-list">{hostState.players.map((player) => <div className="registration-admin-row" key={player.id}><div className="admin-player-detail"><div className="player-list-avatar">{player.photo ? <img src={player.photo} alt="" /> : player.name.slice(0, 1).toUpperCase()}</div><div><b>{player.name} <span className={`status-label ${player.status}`}>{player.status.toUpperCase()}</span></b><small>{[player.position, player.village, player.jerseyNumber > 0 ? `#${player.jerseyNumber}` : 'Jersey not set'].filter(Boolean).join(' · ')}</small></div></div><div className="row-actions"><button className="text-button" onClick={() => { setEditingPlayer(player.id); setEditFields(player); }}>Edit</button><button className="icon-button reject" onClick={() => deletePlayer(player)} aria-label={`Remove ${player.name}`}><Trash2 size={15} /></button></div></div>)}</div>
             </section>
             <section className="admin-card"><div className="admin-card-heading"><div><div className="admin-card-icon"><Users size={19} /></div><div><h3>Registration desk <span className="count-badge">{applicants.length}</span></h3><p>Mobile numbers are shown only on this admin screen.</p></div></div><button className="button ghost small" onClick={() => { const raw = window.prompt('Paste a copied offline registration JSON:'); if (raw) importRegistrationText(raw); }}><Upload size={14} /> Import pasted</button></div>
               {applicants.length ? <div className="registration-admin-list">{applicants.map((player) => <div className="registration-admin-row" key={player.id}><div className="admin-player-detail"><div className="player-list-avatar">{player.photo ? <img src={player.photo} alt="" /> : player.name.slice(0, 1)}</div><div><b>{player.name} {player.applicationCaptain && <span className="captain-tag"><Crown size={11} /> CAPTAIN APPLICANT</span>}</b><small>{player.mobileNumber} · {player.age} yrs · {player.village} · {player.position} · #{player.jerseyNumber} · {player.jerseySize}</small>{player.applicationCaptain && <small>Preferred team: {player.preferredTeamName}</small>}</div></div><div className="row-actions"><button className="icon-button approve" onClick={() => approvePlayer(player, 'approved')} aria-label={`Approve ${player.name}`}><Check size={16} /></button><button className="icon-button reject" onClick={() => approvePlayer(player, 'rejected')} aria-label={`Reject ${player.name}`}><X size={16} /></button>{player.applicationCaptain && <select aria-label={`Assign captain ${player.name}`} defaultValue="" onChange={(e) => { const team = hostState.teams.find((candidate) => candidate.id === e.target.value); if (team) selectCaptain(player, team); }}><option value="">Assign captain…</option>{hostState.teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}</select>}<button className="text-button" onClick={() => { setEditingPlayer(player.id); setEditFields(player); }}>Edit</button></div></div>)}</div> : <div className="empty-state compact">No pending applications. Share the registration link to invite players.</div>}
@@ -1404,7 +1524,7 @@ function App() {
       </div>
       <footer className="app-footer"><span><Volleyball size={13} /> SSK MANVI VOLLEYBALL AUCTION</span><span>{isHost ? 'HOST IS SOURCE OF TRUTH' : 'LIVE PEER-TO-PEER ROOM'}<i /><Link to={`/register?room=${auction.roomCode}`}>REGISTER</Link></span></footer>
       {shareModal}
-      {playerToEdit && <div className="modal-scrim" onClick={() => setEditingPlayer(null)}><section className="edit-modal" onClick={(e) => e.stopPropagation()}><button className="icon-button modal-close" onClick={() => setEditingPlayer(null)}><X size={18} /></button><div className="eyebrow">REGISTRATION EDIT</div><h2>Edit {playerToEdit.name}</h2><div className="field-grid"><label className="field span-2">Name<input value={String(editFields.name ?? '')} onChange={(e) => setEditFields({ ...editFields, name: e.target.value })} /></label><label className="field">Mobile<input value={String(editFields.mobileNumber ?? '')} onChange={(e) => setEditFields({ ...editFields, mobileNumber: e.target.value })} /></label><label className="field">Age<input type="number" value={Number(editFields.age ?? 0)} onChange={(e) => setEditFields({ ...editFields, age: Number(e.target.value) })} /></label><label className="field">Village<input value={String(editFields.village ?? '')} onChange={(e) => setEditFields({ ...editFields, village: e.target.value })} /></label><label className="field">Position<select value={String(editFields.position ?? 'Attacker')} onChange={(e) => setEditFields({ ...editFields, position: e.target.value as Position })}>{POSITIONS.map((position) => <option key={position}>{position}</option>)}</select></label></div><div className="button-row"><button className="button primary" onClick={() => saveEditedPlayer(playerToEdit.id)}><Check size={16} /> Save details</button><button className="button ghost" onClick={() => setEditingPlayer(null)}>Cancel</button></div></section></div>}
+      {playerToEdit && <div className="modal-scrim" onClick={() => setEditingPlayer(null)}><section className="edit-modal" onClick={(e) => e.stopPropagation()}><button className="icon-button modal-close" onClick={() => setEditingPlayer(null)} aria-label="Close edit player"><X size={18} /></button><div className="eyebrow">PLAYER DETAILS</div><h2>Edit {playerToEdit.name}</h2><div className="field-grid"><label className="field span-2">Name<input maxLength={50} value={String(editFields.name ?? '')} onChange={(e) => setEditFields({ ...editFields, name: e.target.value })} /></label><label className="field">Mobile number<input type="tel" inputMode="numeric" maxLength={10} value={String(editFields.mobileNumber ?? '')} onChange={(e) => setEditFields({ ...editFields, mobileNumber: e.target.value.replace(/\D/g, '') })} placeholder="Optional" /></label><label className="field">Age<input type="number" min="13" max="60" value={Number(editFields.age ?? 0) || ''} onChange={(e) => setEditFields({ ...editFields, age: Number(e.target.value) })} placeholder="Not set" /></label><label className="field">Village<input maxLength={40} value={String(editFields.village ?? '')} onChange={(e) => setEditFields({ ...editFields, village: e.target.value })} placeholder="Not set" /></label><label className="field">Position<select value={editFields.position ?? ''} onChange={(e) => setEditFields({ ...editFields, position: e.target.value as Player['position'] })}><option value="">Not set</option>{POSITIONS.map((position) => <option key={position}>{position}</option>)}</select></label><label className="field">Jersey number<input type="number" min="0" max="99" value={Number(editFields.jerseyNumber ?? 0)} onChange={(e) => setEditFields({ ...editFields, jerseyNumber: Number(e.target.value) })} /></label><label className="field">Jersey size<input maxLength={5} value={String(editFields.jerseySize ?? '')} onChange={(e) => setEditFields({ ...editFields, jerseySize: e.target.value.toUpperCase() })} placeholder="Not set" /></label><label className="field span-2">Experience<input maxLength={40} value={String(editFields.experience ?? '')} onChange={(e) => setEditFields({ ...editFields, experience: e.target.value })} placeholder="Not set" /></label></div><div className="button-row"><button className="button primary" onClick={() => saveEditedPlayer(playerToEdit.id)}><Check size={16} /> Save details</button><button className="button ghost" onClick={() => setEditingPlayer(null)}>Cancel</button></div></section></div>}
     </div>
   );
 }

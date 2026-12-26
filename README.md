@@ -5,6 +5,7 @@ A mobile-first React/PWA auction room. The host phone owns the temporary auction
 ## What is included
 
 - Host-created, six-character room code restored from the host phone's local storage after a refresh.
+- The 22 player names supplied for this auction are preloaded as editable, ready roster entries; the host can add or remove players.
 - Three editable team names and colours, private captain PIN hashes, and an exactly-three-captain setup before the auction can start.
 - Host-validated captain bids, budget and squad limits, reserve-base-price checks, bid increment tiers, timer extension, pause, sale confirmation, unsold second round and sale undo.
 - An Admin screen with separate published-site live-join and registration QR codes, each with its room-specific link and Copy/Share actions; pending host review, duplicate-mobile checks, and an offline registration queue with automatic retry, manual retry and copy.
@@ -57,13 +58,13 @@ Do not add a GitHub token, captain PIN, or other secret to source code or build 
 
 ## Auction operation
 
-1. On the host phone, select **Host a new auction**. This creates three empty teams and an empty player pool; the room code remains the same when the host refreshes.
-2. Open **Admin**. Review team names, assign exactly three captains, and set a different 4–12 digit PIN for each team. Give each PIN privately to its captain; it is never broadcast in room state. Admin shows separate published-site QRs, links, and Copy/Share actions for **Watch / Captain join** and **Player / Captain registration**.
+1. On the host phone, select **Host a new auction**. This creates three teams and preloads the supplied player names; the room code remains the same when the host refreshes.
+2. Open **Admin**. Edit the roster, add or remove players, select exactly one captain from the player list for each team, and set a different 4–12 digit PIN for each team. Give each PIN privately to its captain; it is never broadcast in room state. Admin shows separate published-site QRs, links, and Copy/Share actions for **Watch / Captain join** and **Player / Captain registration**.
 3. Share the registration QR/link. Applications are pending until the host approves, edits or rejects them. The host can select captain applicants for one of the three teams or convert an unselected captain applicant into a player.
 4. Registration and the player pool can be reviewed before the scheduled auction time. The host can edit the IST date and time in **Auction rules**; every connected device receives the updated schedule and countdown. **Start auction** unlocks at that time and still requires three captain assignments and all three PINs.
 5. Press **Pick next player** in Admin. The host receives bids in order and accepts only the first valid bid it receives. At timer zero bidding locks until the host confirms a sale or marks the player unsold.
 6. After all round-one players are handled, press **Start second round** to return round-one unsold players to the pool.
-7. Export a JSON backup from Admin during the event. Export the CSV results when finished. Existing saved rooms and imported backups are automatically cleaned of the old demo roster and unchanged demo team labels; registrations and custom team names remain.
+7. Export a JSON backup from Admin during the event. Export the CSV results when finished. Existing saved rooms and imported backups remove the old demo roster, load the supplied player names once, and reset unchanged demo team labels; registrations and custom team names remain.
 
 ### Auction values
 
@@ -75,9 +76,9 @@ The room state, messages and registration list are stored in the host phone's br
 
 ### Host/admin phone
 
-- [ ] Create a room; note its code, refresh; confirm the room code, settings and roster return.
+- [ ] Create a room; confirm all 22 supplied names appear. Edit a name, add a player, remove a player, refresh, and confirm the changes persist.
 - [ ] Open the registration share panel and scan its QR from another phone.
-- [ ] Set three distinct team names, select one captain per team, and set three different PINs. Confirm Start stays disabled until three assignments and PINs exist.
+- [ ] Set three distinct team names, select a different roster player as captain for each team, and set three different PINs. Confirm captains are excluded from the auction and Start stays disabled until all assignments and PINs exist.
 - [ ] Submit two registrations with the same mobile number; confirm the duplicate is rejected. Approve, edit and reject a pending application; confirm mobile numbers appear only in Admin.
 - [ ] Close registration; confirm new registration attempts are rejected. Reopen it.
 - [ ] Change the auction date/time in Admin and confirm the connected lobby shows the same IST schedule. Set it in the future and confirm Start is disabled, then set it to now/past and confirm Start unlocks once the captains and PINs are ready.
